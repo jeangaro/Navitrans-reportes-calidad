@@ -1,0 +1,396 @@
+{% extends "base.html" %}
+{% block title %}Reporte Técnico{% endblock %}
+{% block content %}
+<form id="mantenimiento-form" action="{{ url_for('submit') }}" method="POST" enctype="multipart/form-data" class="card">
+  <h2>1) Encabezado</h2>
+  <div class="grid">
+    <label for="fecha">Fecha (Fija)</label>
+    <input type="date" id="fecha" name="fecha" value="{{ fecha_fija }}" disabled readonly>
+    <small class="help-text">La fecha se establecerá automáticamente al generar el reporte</small>
+  </div>
+
+  <h2>2) Datos generales</h2>
+  <div class="grid grid-2">
+    <div>
+      <label for="orden_trabajo">Orden de Trabajo</label>
+      <input type="text" id="orden_trabajo" name="orden_trabajo" placeholder="Número de orden de trabajo" autocomplete="off">
+    </div>
+    <div>
+      <label for="equipo">Equipo</label>
+      <input type="text" id="equipo" name="equipo" placeholder="Equipo" autocomplete="off">
+    </div>
+  </div>
+
+  <h2>3) Condiciones</h2>
+  <p>Añade ítems y marca si aplica. Se exportan como checklist en el reporte.</p>
+  <div id="conditions-list"></div>
+  <button type="button" class="btn" onclick="addCondition()">+ Agregar condición</button>
+  <input type="hidden" name="conditions_json" id="conditions_json">
+
+  <h2>4) Correcciones</h2>
+  <p>Añade todas las correcciones necesarias. Cada ítem permite subir una imagen, escribir una descripción y personalizar el título.</p>
+  <div id="corrections-list"></div>
+  <button type="button" class="btn" onclick="addCorrection()">+ Agregar corrección</button>
+
+  <h2>5) Responsable</h2>
+  <div class="grid grid-2">
+    <div>
+      <label for="responsable_nombre">Nombre del Responsable</label>
+      <input type="text" id="responsable_nombre" name="responsable_nombre" placeholder="Nombre completo del responsable" autocomplete="off">
+    </div>
+    <div>
+      <label for="responsable_cargo">Cargo</label>
+      <input type="text" id="responsable_cargo" name="responsable_cargo" placeholder="Cargo o posición" autocomplete="off">
+    </div>
+  </div>
+  
+  <!-- Sección de Firma Digital -->
+  <div class="grid">
+    <div class="signature-section">
+      <label for="signature-canvas">Firma Digital</label>
+      <div class="signature-container">
+        <canvas id="signature-canvas" width="400" height="150"></canvas>
+        <div class="signature-controls">
+          <button type="button" class="btn btn-secondary" onclick="clearSignature()">Limpiar</button>
+          <button type="button" class="btn btn-secondary" onclick="undoSignature()">Deshacer</button>
+        </div>
+      </div>
+      <small class="help-text">Firme en el área de arriba usando su dedo o mouse</small>
+      <input type="hidden" name="responsable_firma" id="responsable_firma">
+    </div>
+  </div>
+
+  <div class="actions">
+    <button type="submit" class="btn primary">Generar Reporte DOCX</button>
+  </div>
+</form>
+
+<template id="condition-template">
+  <div class="item-row">
+    <div>
+      <input type="text" class="cond-text" placeholder="Descripción de la condición" autocomplete="off">
+    </div>
+    <div>
+      <label class="checkbox">
+        <input type="checkbox" class="cond-checked"> Aplicable
+      </label>
+    </div>
+    <div>
+      <button type="button" class="link" onclick="removeRow(this)">Quitar</button>
+    </div>
+  </div>
+</template>
+
+<template id="correction-template">
+  <div class="item-row correction-row">
+    <div>
+      <label>Título de la corrección</label>
+      <input type="text" name="corrections_title[]" placeholder="Ej. Cambio de filtros, Reparación motor..." autocomplete="off">
+    </div>
+    <div>
+      <label>Imagen (opcional)</label>
+      <input type="file" name="corrections_img[]" accept="image/*">
+      <small class="help-text">Puedes tomar una foto o seleccionar de la galería</small>
+    </div>
+    <div>
+      <label>Descripción</label>
+      <textarea name="corrections_desc[]" rows="3" placeholder="Describe la corrección..." autocomplete="off"></textarea>
+    </div>
+    <div>
+      <button type="button" class="link" onclick="removeRow(this)">Quitar</button>
+    </div>
+  </div>
+</template>
+
+<!-- Loading overlay -->
+<div id="loading-overlay">
+  <div style="background: white; padding: 2rem; border-radius: 8px; text-align: center; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+    <h3 style="margin: 0 0 1rem 0; color: #e30613;">Generando reporte...</h3>
+    <p style="margin: 0; color: #666;">Por favor espera mientras procesamos tu información.</p>
+    <div style="margin-top: 1rem;">
+      <div class="spinner" style="border: 3px solid #f3f3f3; border-top: 3px solid #e30613; border-radius: 50%; width: 30px; height: 30px; animation: spin 1s linear infinite; margin: 0 auto;"></div>
+    </div>
+  </div>
+</div>
+
+<style>
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Estilos específicos para correcciones */
+.correction-row {
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+.correction-row > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.correction-row label {
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+  color: #555;
+}
+
+/* Estilo para el texto de ayuda */
+.help-text {
+  font-size: 0.85rem;
+  color: #666;
+  margin-top: 0.25rem;
+  font-style: italic;
+}
+
+/* Estilo especial para la fecha fija */
+#fecha {
+  background-color: #f8f9fa;
+  color: #6c757d;
+  cursor: not-allowed;
+}
+
+/* Estilos para la sección de firma */
+.signature-section {
+  width: 100%;
+}
+
+.signature-container {
+  border: 2px solid #ddd;
+  border-radius: 8px;
+  padding: 1rem;
+  background-color: #fafafa;
+  text-align: center;
+}
+
+#signature-canvas {
+  border: 2px dashed #ccc;
+  border-radius: 4px;
+  background-color: white;
+  cursor: crosshair;
+  touch-action: none;
+  width: 100%;
+  max-width: 400px;
+  height: 150px;
+}
+
+#signature-canvas:hover {
+  border-color: #e30613;
+}
+
+.signature-controls {
+  margin-top: 1rem;
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+}
+
+.btn-secondary {
+  background-color: #6c757d;
+  color: white;
+  padding: 0.5rem 1rem;
+  border: none;
+  border-radius: 4px;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background-color 0.3s ease;
+}
+
+.btn-secondary:hover {
+  background-color: #5a6268;
+}
+
+@media (min-width: 768px) {
+  .correction-row {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto auto;
+  }
+  
+  .correction-row > div:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 768px) {
+  #signature-canvas {
+    width: 100%;
+    height: 120px;
+  }
+  
+  .signature-controls {
+    flex-direction: column;
+    align-items: center;
+  }
+  
+  .btn-secondary {
+    width: 100%;
+    max-width: 200px;
+  }
+}
+</style>
+
+<script>
+// Variables globales para la firma
+let signatureCanvas;
+let signatureCtx;
+let isDrawing = false;
+let signatureHistory = [];
+let currentHistoryStep = -1;
+
+// Inicializar canvas de firma cuando el DOM esté listo
+document.addEventListener('DOMContentLoaded', function() {
+    initializeSignatureCanvas();
+});
+
+function initializeSignatureCanvas() {
+    signatureCanvas = document.getElementById('signature-canvas');
+    if (!signatureCanvas) return;
+    
+    signatureCtx = signatureCanvas.getContext('2d');
+    
+    // Configurar el canvas
+    setupCanvasSize();
+    setupCanvasEvents();
+    
+    // Guardar estado inicial
+    saveSignatureState();
+}
+
+function setupCanvasSize() {
+    const container = signatureCanvas.parentElement;
+    const containerWidth = container.offsetWidth - 32; // padding
+    const maxWidth = 400;
+    const width = Math.min(containerWidth, maxWidth);
+    const height = 150;
+    
+    signatureCanvas.width = width;
+    signatureCanvas.height = height;
+    signatureCanvas.style.width = width + 'px';
+    signatureCanvas.style.height = height + 'px';
+    
+    // Configurar estilos de dibujo
+    signatureCtx.strokeStyle = '#000';
+    signatureCtx.lineWidth = 2;
+    signatureCtx.lineCap = 'round';
+    signatureCtx.lineJoin = 'round';
+}
+
+function setupCanvasEvents() {
+    // Eventos de mouse
+    signatureCanvas.addEventListener('mousedown', startDrawing);
+    signatureCanvas.addEventListener('mousemove', draw);
+    signatureCanvas.addEventListener('mouseup', stopDrawing);
+    signatureCanvas.addEventListener('mouseout', stopDrawing);
+    
+    // Eventos táctiles para móviles
+    signatureCanvas.addEventListener('touchstart', handleTouchStart, {passive: false});
+    signatureCanvas.addEventListener('touchmove', handleTouchMove, {passive: false});
+    signatureCanvas.addEventListener('touchend', stopDrawing, {passive: false});
+    
+    // Prevenir scroll en móviles cuando se dibuja
+    signatureCanvas.addEventListener('touchstart', function(e) {
+        e.preventDefault();
+    });
+    signatureCanvas.addEventListener('touchmove', function(e) {
+        e.preventDefault();
+    });
+}
+
+function getEventPos(e) {
+    const rect = signatureCanvas.getBoundingClientRect();
+    const scaleX = signatureCanvas.width / rect.width;
+    const scaleY = signatureCanvas.height / rect.height;
+    
+    let clientX, clientY;
+    
+    if (e.touches) {
+        clientX = e.touches[0].clientX;
+        clientY = e.touches[0].clientY;
+    } else {
+        clientX = e.clientX;
+        clientY = e.clientY;
+    }
+    
+    return {
+        x: (clientX - rect.left) * scaleX,
+        y: (clientY - rect.top) * scaleY
+    };
+}
+
+function startDrawing(e) {
+    isDrawing = true;
+    const pos = getEventPos(e);
+    signatureCtx.beginPath();
+    signatureCtx.moveTo(pos.x, pos.y);
+}
+
+function draw(e) {
+    if (!isDrawing) return;
+    
+    const pos = getEventPos(e);
+    signatureCtx.lineTo(pos.x, pos.y);
+    signatureCtx.stroke();
+}
+
+function stopDrawing() {
+    if (isDrawing) {
+        isDrawing = false;
+        saveSignatureState();
+        updateHiddenField();
+    }
+}
+
+function handleTouchStart(e) {
+    startDrawing(e);
+}
+
+function handleTouchMove(e) {
+    draw(e);
+}
+
+function saveSignatureState() {
+    currentHistoryStep++;
+    if (currentHistoryStep < signatureHistory.length) {
+        signatureHistory.length = currentHistoryStep;
+    }
+    signatureHistory.push(signatureCtx.getImageData(0, 0, signatureCanvas.width, signatureCanvas.height));
+}
+
+function updateHiddenField() {
+    // Convertir canvas a base64 y guardar en el campo oculto
+    try {
+        const dataURL = signatureCanvas.toDataURL('image/png');
+        document.getElementById('responsable_firma').value = dataURL;
+    } catch (error) {
+        console.error('Error al convertir firma:', error);
+    }
+}
+
+function clearSignature() {
+    signatureCtx.clearRect(0, 0, signatureCanvas.width, signatureCanvas.height);
+    document.getElementById('responsable_firma').value = '';
+    signatureHistory = [];
+    currentHistoryStep = -1;
+    saveSignatureState();
+}
+
+function undoSignature() {
+    if (currentHistoryStep > 0) {
+        currentHistoryStep--;
+        signatureCtx.putImageData(signatureHistory[currentHistoryStep], 0, 0);
+        updateHiddenField();
+    }
+}
+
+// Redimensionar canvas en cambios de orientación
+window.addEventListener('resize', function() {
+    setTimeout(function() {
+        const imageData = signatureCtx.getImageData(0, 0, signatureCanvas.width, signatureCanvas.height);
+        setupCanvasSize();
+        signatureCtx.putImageData(imageData, 0, 0);
+    }, 100);
+});
+</script>
+
+{% endblock %}
